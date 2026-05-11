@@ -1,80 +1,90 @@
-import React, { useState } from 'react';
-import { Search, Monitor, Laptop } from 'lucide-react';
+import React, { useState, useEffect, useRef } from 'react';
+import { Search, Loader2 } from 'lucide-react';
 
-const HeroSearch = ({ onSearch, isLoading }) => {
-  const [game, setGame] = useState('');
-  const [deviceType, setDeviceType] = useState('desktop');
+const HeroSearch = ({ onSearch }) => {
+  const [query, setQuery] = useState('');
+  const [suggestions, setSuggestions] = useState([]);
+  const [isSearching, setIsSearching] = useState(false);
+  const [showDropdown, setShowDropdown] = useState(false);
+  const dropdownRef = useRef(null);
 
-  const handleSubmit = (e) => {
-    e.preventDefault();
-    if (game.trim()) {
-      onSearch(game, deviceType);
-    }
+  useEffect(() => {
+    const delayDebounceFn = setTimeout(async () => {
+      if (query.length >= 2) {
+        setIsSearching(true);
+        try {
+          // Nu anropar vi din EGEN backend!
+          const res = await fetch(`/api/search?q=${encodeURIComponent(query)}`);
+          const data = await res.json();
+          setSuggestions(data);
+          setShowDropdown(true);
+        } catch (err) {
+          console.error("Fel vid hämtning av förslag");
+        } finally {
+          setIsSearching(false);
+        }
+      } else {
+        setSuggestions([]);
+        setShowDropdown(false);
+      }
+    }, 300);
+
+    return () => clearTimeout(delayDebounceFn);
+  }, [query]);
+
+  const handleSelect = (gameName) => {
+    setQuery(gameName);
+    setShowDropdown(false);
+    onSearch(gameName, 'desktop'); // Vi skickar med default device här
   };
 
   return (
-    <div className="bg-gray-900 border border-gray-800 p-8 rounded-2xl shadow-2xl max-w-2xl mx-auto mt-10 relative overflow-hidden">
-      {/* Dekorativ bakgrundseffekt */}
-      <div className="absolute top-0 left-0 w-full h-1 bg-gradient-to-r from-transparent via-green-500 to-transparent opacity-50"></div>
+    <div className="max-w-2xl mx-auto pt-20 pb-10" ref={dropdownRef}>
+      <div className="text-center mb-10">
+        <h2 className="text-4xl font-black text-white mb-4">
+          Hitta rätt hårdvara för <span className="text-green-500">ditt spel.</span>
+        </h2>
+        <p className="text-gray-400">Börja skriva för att se optimerade förslag.</p>
+      </div>
 
-      <h2 className="text-3xl font-black text-center text-white mb-2">
-        Har du vad som krävs? <span className="text-green-500">BiS?</span>
-      </h2>
-      <p className="text-gray-400 text-center mb-8">
-        Sök på ett spel och se vilken hårdvara som krävs.
-      </p>
-      
-      <form onSubmit={handleSubmit} className="flex flex-col gap-6">
-        
-        {/* Toggle för Stationär / Laptop */}
-        <div className="flex justify-center bg-gray-950 p-1 rounded-xl w-full max-w-sm mx-auto border border-gray-800">
-          <button
-            type="button"
-            className={`flex items-center justify-center gap-2 flex-1 py-3 rounded-lg text-sm font-bold transition-all duration-200 ${
-              deviceType === 'desktop' 
-                ? 'bg-gray-800 text-green-400 shadow-md' 
-                : 'text-gray-500 hover:text-gray-300'
-            }`}
-            onClick={() => setDeviceType('desktop')}
-          >
-            <Monitor className="w-4 h-4" />
-            Stationär
-          </button>
-          <button
-            type="button"
-            className={`flex items-center justify-center gap-2 flex-1 py-3 rounded-lg text-sm font-bold transition-all duration-200 ${
-              deviceType === 'laptop' 
-                ? 'bg-gray-800 text-green-400 shadow-md' 
-                : 'text-gray-500 hover:text-gray-300'
-            }`}
-            onClick={() => setDeviceType('laptop')}
-          >
-            <Laptop className="w-4 h-4" />
-            Laptop
-          </button>
-        </div>
-
-        {/* Sökruta + Knapp */}
+      <div className="relative">
         <div className="relative flex items-center">
-          <div className="absolute left-4 text-gray-500">
-            <Search className="w-5 h-5" />
+          <div className="absolute left-5 text-gray-500">
+            {isSearching ? <Loader2 className="w-5 h-5 animate-spin" /> : <Search className="w-5 h-5" />}
           </div>
           <input
             type="text"
-            placeholder="T.ex. Cyberpunk 2077..."
-            value={game}
-            onChange={(e) => setGame(e.target.value)}
-            className="w-full pl-12 pr-32 py-4 bg-gray-800 border border-gray-700 text-white rounded-xl focus:outline-none focus:ring-2 focus:ring-green-500/50 focus:border-green-500 transition-all text-lg placeholder-gray-500"
+            placeholder="Sök efter ett spel..."
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            onFocus={() => query.length >= 2 && setShowDropdown(true)}
+            className="w-full pl-14 pr-6 py-5 bg-gray-900 border-2 border-gray-800 text-white rounded-2xl focus:outline-none focus:border-green-500 transition-all text-xl shadow-2xl"
           />
-          <button 
-            type="submit" 
-            disabled={isLoading || !game.trim()}
-            className="absolute right-2 bg-green-500 hover:bg-green-400 text-gray-950 font-black px-6 py-2.5 rounded-lg transition-colors disabled:opacity-50 disabled:cursor-not-allowed uppercase tracking-wide text-sm"
-          >
-            {isLoading ? 'Söker...' : 'Visa Komponenter'}
-          </button>
         </div>
-      </form>
+
+        {/* Dropdown-menyn */}
+        {showDropdown && suggestions.length > 0 && (
+          <div className="absolute w-full mt-3 bg-gray-900 border border-gray-800 rounded-2xl shadow-2xl z-50 overflow-hidden ring-1 ring-black/50">
+            {suggestions.map((game) => (
+              <button
+                key={game.id}
+                onClick={() => handleSelect(game.name)}
+                className="w-full flex items-center gap-4 px-5 py-4 hover:bg-gray-800 text-left transition-colors border-b border-gray-800/50 last:border-0"
+              >
+                {game.image ? (
+                  <img src={game.image} className="w-14 h-10 object-cover rounded-lg bg-gray-800" alt="" />
+                ) : (
+                  <div className="w-14 h-10 bg-gray-800 rounded-lg" />
+                )}
+                <div>
+                  <div className="text-white font-bold">{game.name}</div>
+                  <div className="text-gray-500 text-sm">{game.released}</div>
+                </div>
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
     </div>
   );
 };
