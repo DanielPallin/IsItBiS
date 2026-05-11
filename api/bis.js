@@ -1,80 +1,94 @@
-export default async function handler(req, res) {
-  const { game, device } = req.query;
+import { sql } from '@vercel/postgres';
 
-  if (!game) {
-    return res.status(400).json({ error: "Du måste söka på ett spel." });
-  }
+// Hjälpfunktion för att tolka krav-text till poäng (1-100)
+function calculateTargetScore(reqText) {
+  const text = reqText.toUpperCase();
+  
+  // 2026-logik: Vi mappar klassiska "krav-kort" till våra scores
+  if (text.includes('RTX 5070') || text.includes('RTX 4080')) return 70;
+  if (text.includes('RTX 4070') || text.includes('RX 7800')) return 55;
+  if (text.includes('RTX 3060') || text.includes('RX 6700')) return 32;
+  if (text.includes('RTX 2060') || text.includes('GTX 1080')) return 20;
+  if (text.includes('GTX 1060') || text.includes('RX 580')) return 10;
+  
+  return 15; // Säker standardnivå (low/medium 1080p)
+}
+
+export default async function handler(req, res) {
+  const { game, device = 'desktop' } = req.query;
+
+  if (!game) return res.status(400).json({ error: "Inget spel valt" });
 
   try {
-    const rawgUrl = `https://api.rawg.io/api/games?search=${encodeURIComponent(game)}&key=${process.env.RAWG_API_KEY}&page_size=1`;
-    const apiResponse = await fetch(rawgUrl);
-    const apiData = await apiResponse.json();
+    // 1. Hämta speldata från RAWG
+    const rawgRes = await fetch(`https://api.rawg.io/api/games?search=${encodeURIComponent(game)}&key=${process.env.RAWG_API_KEY}&page_size=1`);
+    const rawgData = await rawgRes.json();
+    const foundGame = rawgData.results?.[0];
+    
+    // Hämta PC-kraven
+    const pcPlatform = foundGame?.platforms?.find(p => p.platform.name === "PC");
+    const minRequirements = pcPlatform?.requirements_en?.minimum || "";
+    
+    // 2. Räkna ut vad som krävs (targetScore)
+    const targetScore = calculateTargetScore(minRequirements);
 
-    if (!apiData.results || apiData.results.length === 0) {
-      return res.status(404).json({ error: "Hittade inte spelet." });
-    }
+    // 3. Query: Hämta GPU:er, CPU:er och färdiga Maskiner
+    // Vi använder parallella anrop för max hastighet
+    const [gpus, cpus, machines] = await Promise.all([
+      sql`SELECT * FROM gpus WHERE device_type = ${device} AND performance_score >= ${targetScore} ORDER BY performance_score DESC LIMIT 6`,
+      sql`SELECT * FROM cpus WHERE device_type = ${device} AND performance_score >= ${targetScore} ORDER BY performance_score DESC LIMIT 6`,
+      sql`SELECT m.*, g.name as gpu_name, c.name as cpu_name 
+          FROM machines m
+          JOIN gpus g ON m.gpu_id = g.id
+          JOIN cpus c ON m.cpu_id = c.id
+          WHERE m.device_type = ${device} AND m.performance_score >= ${targetScore}
+          ORDER BY m.performance_score DESC LIMIT 3`
+    ]);
 
-    const foundGame = apiData.results[0];
-    const pcPlatform = foundGame.platforms?.find(p => p.platform.name === "PC");
-
-    // --- TVÄTTMASKINEN (REGEX) ---
-    let rawRequirements = pcPlatform?.requirements_en?.minimum || "Information om systemkrav saknas för detta spel.";
-
-    // 1. Ta bort HTML-taggar (som <br>, <strong> etc)
-    let cleanReq = rawRequirements.replace(/<[^>]*>/g, ' ');
-
-    // 2. Ta bort orden "Minimum:", "OS:", "Processor:", "Graphics:", "Memory:" 
-    // för att göra texten mer lättläst i din banner.
-    cleanReq = cleanReq.replace(/(Minimum:|OS:|Processor:|Graphics:|Memory:|Storage:|DirectX:)/gi, '•');
-
-    // 3. Trimma ner texten om den är för lång
-    if (cleanReq.length > 200) {
-      cleanReq = cleanReq.substring(0, 200) + "...";
-    }
-    // ----------------------------
-
-    const responseData = {
-      gameName: foundGame.name,
-      deviceType: device || "desktop",
-      ramRecommendation: cleanReq, // Nu skickar vi den tvättade texten!
+    // 4. Formatera svaret till Frontend
+    return res.status(200).json({
+      gameName: foundGame?.name || game,
+      gameImage: foundGame?.background_image,
+      targetScore: targetScore,
+      requirementsText: minRequirements,
       
-      // Din hårdvara (Härnäst ska vi hämta denna från Vercel Postgres!)
+      // Gruppera GPU:er
       gpus: {
-        nvidia: [
-          { name: "RTX 4090", desc: "Max settings, 4K, Path Tracing" },
-          { name: "RTX 4080 Super", desc: "Fantastiskt flow i 1440p/4K" },
-          { name: "RTX 4070 Ti", desc: "Stabil upplevelse på High" },
-          { name: "RTX 4060", desc: "Medium/High i 1080p" },
-          { name: "RTX 3060", desc: "Klarar spelet på Low/Medium" }
-        ],
-        amd: [
-          { name: "RX 7900 XTX", desc: "Max settings, 4K" },
-          { name: "RX 7900 XT", desc: "Otrolig prestanda i 1440p" },
-          { name: "RX 7800 XT", desc: "Mycket stabil på High" },
-          { name: "RX 7600", desc: "Bra flow i 1080p" },
-          { name: "RX 6600", desc: "Klarar spelet på Low" }
-        ]
+        nvidia: gpus.rows.filter(g => g.brand === 'NVIDIA').map(g => ({
+          name: g.name,
+          score: g.performance_score,
+          tier: g.performance_score >= 80 ? 'BiS' : 'High'
+        })),
+        amd: gpus.rows.filter(g => g.brand === 'AMD').map(g => ({
+          name: g.name,
+          score: g.performance_score,
+          tier: g.performance_score >= 80 ? 'BiS' : 'High'
+        }))
       },
+      
+      // Gruppera CPU:er
       cpus: {
-        intel: [
-          { name: "Core i9-14900K", desc: "Inga flaskhalsar" },
-          { name: "Core i7-13700K", desc: "Perfekt för high-end" },
-          { name: "Core i5-13600K", desc: "Mest prisvärd" },
-          { name: "Core i5-12400F", desc: "Klarar moderna spel väl" },
-          { name: "Core i3-12100F", desc: "Minimum, kan begränsa FPS" }
-        ],
-        amd: [
-          { name: "Ryzen 7 7800X3D", desc: "Världens bästa gaming-CPU" },
-          { name: "Ryzen 9 7900X", desc: "Grym för streaming" },
-          { name: "Ryzen 5 7600X", desc: "Prestanda för pengarna" },
-          { name: "Ryzen 5 5600X", desc: "En stabil klassiker" },
-          { name: "Ryzen 5 3600", desc: "Fungerar, men börjar bli gammal" }
-        ]
-      }
-    };
+        intel: cpus.rows.filter(c => c.brand === 'Intel').map(c => ({
+          name: c.name,
+          score: c.performance_score
+        })),
+        amd: cpus.rows.filter(c => c.brand === 'AMD').map(c => ({
+          name: c.name,
+          score: c.performance_score
+        }))
+      },
 
-    res.status(200).json(responseData);
+      // Färdiga maskiner (Laptops/Pre-builts)
+      machines: machines.rows.map(m => ({
+        name: m.name,
+        brand: m.brand,
+        specs: `${m.gpu_name}, ${m.cpu_name}, ${m.ram_gb}GB RAM`,
+        score: m.performance_score
+      }))
+    });
+
   } catch (error) {
-    res.status(500).json({ error: "Serverfel" });
+    console.error("BiS Error:", error);
+    return res.status(500).json({ error: "Kunde inte generera BiS-resultat" });
   }
 }

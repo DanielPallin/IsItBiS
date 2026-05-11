@@ -8,25 +8,19 @@ function App() {
   const [gameData, setGameData] = useState(null);
   const [loading, setLoading] = useState(false);
 
-  const handleSearch = async (gameName, deviceType) => {
-    setLoading(true);
-    
-    try {
-      const response = await fetch(`/api/bis?game=${encodeURIComponent(gameName)}&device=${deviceType}`);
-      
-      if (!response.ok) {
-        throw new Error("Något gick fel med servern");
-      }
-
-      const data = await response.json();
-      setGameData(data);
-    } catch (error) {
-      console.error("Fel vid sökning:", error);
-      alert("Kunde inte hämta data. Försök igen!");
-    } finally {
-      setLoading(false);
-    }
-  };
+// Inuti App.jsx
+const handleSearch = async (gameName) => {
+  setLoading(true);
+  try {
+    const res = await fetch(`/api/bis?game=${encodeURIComponent(gameName)}&device=${deviceType}`);
+    const data = await res.json();
+    setGameData(data);
+  } catch (err) {
+    console.error("Fetch error:", err);
+  } finally {
+    setLoading(false);
+  }
+};
 
   return (
     // Lade till flex och flex-col här för att tvinga ner footern
