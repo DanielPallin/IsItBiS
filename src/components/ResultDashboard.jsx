@@ -22,7 +22,7 @@ const ResultDashboard = ({ data }) => {
       </div>
 
       {/* RAM Sektion */}
-      <RamBanner text={data.ramRecommendation} />
+        <RamBanner ramData={data.ramData} />
 
       {/* GPU Sektion */}
       <section>
